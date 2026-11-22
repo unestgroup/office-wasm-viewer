@@ -31,7 +31,7 @@ Ba repo anh em cùng thư mục cha (E:\Projects\OnlyOffice), cả ba công khai
 - `frame-ancestors` chỉ chặn nhúng iframe, không chặn tải file trực tiếp; chỉ token chặn được tải trực tiếp.
 
 ## Trình chiếu (`slideshow/`, README mục Slideshow)
-- `present`/`presentation` + sự kiện `slide`, `presentEnd`; khi trình chiếu, iframe editor được phóng `position:fixed` phủ khung (`raiseEditorFrame`) để che thanh công cụ.
+- `present`/`presentation` + sự kiện `slide`, `presentEnd`. Chế độ embedded: app embed để bản trình chiếu ở "demonstration only" (slide hiển thị BẰNG một phiên trình chiếu, `End()` của sdkjs thoát ngay) → viewer bọc `DemonstrationManager.End` để Esc / hết slide / `presentation('end')` vẫn phát `presentEnd` khi đang `present()` (v0.3.1). Khi trình chiếu, iframe editor được phóng `position:fixed` phủ khung (`raiseEditorFrame`) để che thanh công cụ.
 - x2t làm mất: trim/fade/link video, âm thanh chuyển trang, hiệu ứng chuyển trang PowerPoint 2010+ (chỉ giữ mc:Fallback = fade) → `pptx-media.mjs` đọc thẳng từ .pptx; `media.mjs` phát video/audio, `transitions.mjs` tự vẽ chuyển trang (móc `Transition.Start/End` của sdkjs).
 - p14:trim `end` = thời lượng cắt ở CUỐI clip; p14:fade dùng thuộc tính `in`/`out`. Âm thanh của hiệu ứng nằm ở `subTnLst` mà sdkjs không chạy → móc `setState`.
 - Chưa làm: hiệu ứng nhấn mạnh chỉ đổi chữ (đổi font/cỡ, nháy đậm, gạch chân). Kiểm: `npm run e2e:slideshow` ở office-wasm-sdk (17/17).

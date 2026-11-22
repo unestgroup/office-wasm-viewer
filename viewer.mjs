@@ -24,7 +24,7 @@ import { scanPresentationMedia } from './slideshow/pptx-media.mjs';
 import { SlideshowMedia } from './slideshow/media.mjs';
 import { SlideTransitions } from './slideshow/transitions.mjs';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const TAG = 'office-wasm-viewer';
 const ROOT = new URL('./', import.meta.url);
 const query = new URLSearchParams(location.search);
@@ -109,6 +109,7 @@ let openSeq = 0;
 let readyWaiter = null;
 let slideshow = null; // SlideshowMedia of the open presentation
 let transitions = null; // SlideTransitions of the open presentation
+let presenting = false; // a present() show is running (in the embed app the slideshow itself never stops)
 const lang = query.get('lang') || 'en';
 
 function editorApi() {
@@ -320,6 +321,7 @@ function mountEditor(mode) {
 async function installSlideshow() {
   const e = editorApi();
   if (!e || !e.api || !doc) return;
+  presenting = false;
   const current = doc;
   const info = await doc.slideInfo;
   if (doc !== current) return;
@@ -329,11 +331,26 @@ async function installSlideshow() {
     transitions = new SlideTransitions({ win: e.w, api: e.api, info, log });
     transitions.install();
     e.api.asc_registerCallback('asc_onEndDemonstration', () => {
+      presenting = false;
       const box = e.w.document.getElementById('owv-present');
       if (box) box.remove();
       lowerEditorFrame();
       emit('presentEnd', null);
     });
+    // The embed app shows a presentation AS a running slideshow in "demonstration only" mode, where
+    // DemonstrationManager.End() returns at once: Esc, the end of the last slide and presentation('end') would end
+    // nothing and presentEnd never fired. While a present() is active, treat that End() as the end of our show.
+    const dm = e.api.WordControl && e.api.WordControl.DemonstrationManager;
+    if (dm && typeof dm.End === 'function') {
+      const end = dm.End;
+      dm.End = function (...args) {
+        if (presenting && e.api.isOnlyDemonstration) {
+          presenting = false;
+          emit('presentEnd', null);
+        }
+        return end.apply(this, args);
+      };
+    }
   } catch (err) {
     log('slideshow media not installed: ' + err.message);
   }
@@ -348,6 +365,7 @@ function present({ slide = 0 } = {}) {
   const count = api.getCountPages();
   const start = Math.max(0, Math.min(count - 1, Number(slide) || 0));
   const dm = api.WordControl.DemonstrationManager;
+  presenting = true;
   if (dm && dm.Mode) {
     api.DemonstrationGoToSlide(start);
     return { slide: start, count };
@@ -394,7 +412,7 @@ function presentation({ action, slide } = {}) {
     case 'end': api.EndDemonstration(); break;
     default: throw new Error('unknown action: ' + action);
   }
-  return { slide: dm.SlideNum, count: api.getCountPages(), running: !!dm.Mode };
+  return { slide: dm.SlideNum, count: api.getCountPages(), running: !!dm.Mode && presenting };
 }
 
 function describe() {
