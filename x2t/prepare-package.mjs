@@ -98,6 +98,26 @@ export async function fontNamesOf(zip) {
   return (await scanDocument(zip)).fonts;
 }
 
+/** Read access to the parts of a package: {names, has(name), read(name) -> Uint8Array, text(name) -> string}; null when
+ *  the package cannot be read (Zip64, encrypted, damaged). */
+export function openPackage(zip) {
+  const dv = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const entries = readEntries(zip, dv);
+  if (!entries) return null;
+  const byName = new Map(entries.map((e) => [e.name, e]));
+  const read = async (name) => {
+    const e = byName.get(name);
+    if (!e) throw new Error('no part ' + name);
+    return plainBytes(zip, dv, e);
+  };
+  return {
+    names: entries.map((e) => e.name),
+    has: (name) => byName.has(name),
+    read,
+    text: async (name) => new TextDecoder().decode(await read(name)),
+  };
+}
+
 /** {fonts: names as fontNamesOf, vietnamese: the text has letters that need a font with Vietnamese support} */
 export async function scanDocument(zip) {
   const found = new Set();

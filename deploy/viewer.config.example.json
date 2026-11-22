@@ -1,8 +1,8 @@
 {
   "frameAncestors": [
-    "https://educora.vn",
-    "https://*.educora.vn",
-    "https://mschool.vn",
-    "https://*.mschool.vn"
+    "https://app.example",
+    "https://*.app.example",
+    "https://school.example",
+    "https://*.school.example"
   ]
 }

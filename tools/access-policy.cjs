@@ -1,9 +1,9 @@
 // Which pages may embed the viewer: the list of allowed origins (domains) in one small file, checked before it reaches a header.
 //
-//   { "frameAncestors": ["https://educora.vn", "https://*.educora.vn", "https://mschool.vn"], "tokenScope": "viewer" }
+//   { "frameAncestors": ["https://app.example", "https://*.app.example", "https://school.example"], "tokenScope": "viewer" }
 //
 // An entry is scheme://host[:port] with an optional leading "*." on the host (a subdomain wildcard) and ":*" for any port.
-//   - "https://*.educora.vn" matches every subdomain (a.educora.vn, a.b.educora.vn) but NOT educora.vn itself: list both.
+//   - "https://*.app.example" matches every subdomain (a.app.example, a.b.app.example) but NOT app.example itself: list both.
 //   - the scheme is https, except http for localhost and 127.0.0.1 (development).
 //   - a wildcard needs a registrable domain after "*." (at least two labels): "*.vn" or "*" are refused, they would let in the world.
 //   - nothing else is accepted (no paths, quotes, spaces or semicolons: the value goes into a Content-Security-Policy header).

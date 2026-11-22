@@ -7,7 +7,7 @@ viewer.example.com {
 	header {
 		X-Content-Type-Options nosniff
 		# 'self' is required: the editor runs in a frame of the viewer page. Change the domains here ("*.x" matches subdomains only: list the bare domain too).
-		Content-Security-Policy "frame-ancestors 'self' https://educora.vn https://*.educora.vn https://mschool.vn https://*.mschool.vn"
+		Content-Security-Policy "frame-ancestors 'self' https://app.example https://*.app.example https://school.example https://*.school.example"
 		# Only for the multi-threaded x2t build:
 		# Cross-Origin-Opener-Policy same-origin
 		# Cross-Origin-Embedder-Policy require-corp

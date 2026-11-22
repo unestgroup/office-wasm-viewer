@@ -8,9 +8,10 @@
 //   viewer -> host   {source: 'office-wasm-viewer', type: 'event', event, data}
 // Methods: open {name, data, mode?: 'embedded'|'desktop'|'edit', localFonts?: [{family, style?, data}]}, exportPdf {},
 //          save {to?} (edit mode: the edited file), convert {to, name?, data?}, fontNames {name, data} (fonts a file uses),
-//          close {}, getState {}.
+//          present {slide?} (presentation: slideshow over the whole frame), presentation {action: 'next'|'prev'|'goto'|'end',
+//          slide?}, close {}, getState {}.
 // localFonts: font files of the user's computer for the fonts the document uses (see fonts/local-fonts.mjs).
-// Events:  ready, phase, log, editorError, editorWarning, pdf, modified {modified}.
+// Events:  ready, phase, log, editorError, editorWarning, pdf, modified {modified}, slide {index, count}, presentEnd.
 // Opened directly (not in a frame) the page shows a file picker instead.
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
@@ -19,8 +20,11 @@ import { FORMAT, docTypeOf, extOf, mediaMimeOf } from './x2t/formats.mjs';
 import { MathFonts } from './fonts/math-compat.mjs';
 import { preparePackage, fontNamesOf, scanDocument } from './x2t/prepare-package.mjs';
 import { prepareLocalFonts, installLocalFonts, LOCAL_PREFIX } from './fonts/local-fonts.mjs';
+import { scanPresentationMedia } from './slideshow/pptx-media.mjs';
+import { SlideshowMedia } from './slideshow/media.mjs';
+import { SlideTransitions } from './slideshow/transitions.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.3.0';
 const TAG = 'office-wasm-viewer';
 const ROOT = new URL('./', import.meta.url);
 const query = new URLSearchParams(location.search);
@@ -103,6 +107,9 @@ let doc = null; // {name, ext, docType, bytes, editorBin, media, mediaUrls, binU
 let fontsLoaded = null;
 let openSeq = 0;
 let readyWaiter = null;
+let slideshow = null; // SlideshowMedia of the open presentation
+let transitions = null; // SlideTransitions of the open presentation
+const lang = query.get('lang') || 'en';
 
 function editorApi() {
   const w = editor && editor.getIframe && editor.getIframe()?.contentWindow;
@@ -112,6 +119,15 @@ function editorApi() {
 function disposeDoc() {
   if (readyWaiter) readyWaiter.reject(new Error('superseded'));
   readyWaiter = null;
+  if (slideshow) {
+    try { slideshow.dispose(); } catch { /* the editor frame may be gone */ }
+    slideshow = null;
+  }
+  if (transitions) {
+    try { transitions.dispose(); } catch { /* the editor frame may be gone */ }
+    transitions = null;
+  }
+  lowerEditorFrame();
   if (editor) {
     try { editor.destroyEditor(); } catch { /* the editor may not be initialised yet */ }
     editor = null;
@@ -138,6 +154,10 @@ async function openDocument(name, bytes, mode = 'embedded', timeoutMs = 120000, 
   const t0 = now();
   let r;
   let tcvnFixed = 0;
+  // media facts the editor model loses (trim, fades, sounds, linked videos), read from the package itself
+  const slideInfo = docType === 'slide' && /^(pptx|pptm|ppsx|ppsm|potx|potm)$/.test(ext)
+    ? scanPresentationMedia(bytes).catch((e) => (log('media scan: ' + e.message), null))
+    : Promise.resolve(null);
   try {
     // x2t cannot read EMZ / WMZ pictures and the editor hides U+00AD (u with horn in TCVN3 text): fix the package first
     const prepared = await preparePackage(bytes);
@@ -182,7 +202,7 @@ async function openDocument(name, bytes, mode = 'embedded', timeoutMs = 120000, 
     if (restricted.length) log('local fonts shown but kept out of the PDF (licence flag "restricted"): ' + restricted.join(', '));
   }
   doc = {
-    name, ext, docType, bytes, tcvnFixed, local,
+    name, ext, docType, bytes, tcvnFixed, local, slideInfo,
     editorBin: r.output,
     media: r.media,
     mediaUrls,
@@ -269,8 +289,9 @@ function mountEditor(mode) {
         state.timings.appReadyMs = ms(tOpen);
         log(`editor app ready: ${state.timings.appReadyMs} ms`);
       },
-      onDocumentReady: () => {
+      onDocumentReady: async () => {
         state.timings.documentReadyMs = ms(tOpen);
+        if (doc && doc.docType === 'slide') await installSlideshow();
         setPhase('ready');
         log(`document shown: ${state.timings.documentReadyMs} ms`);
         if (readyWaiter) readyWaiter.resolve();
@@ -293,6 +314,87 @@ function mountEditor(mode) {
     getImageURL: async (name) => doc?.mediaUrls[String(name).replace(/^.*[\\/]/, '')] || '',
     onMessage: edit ? editServer() : () => {},
   });
+}
+
+// ---------- slideshow (presentations) ----------
+async function installSlideshow() {
+  const e = editorApi();
+  if (!e || !e.api || !doc) return;
+  const current = doc;
+  const info = await doc.slideInfo;
+  if (doc !== current) return;
+  try {
+    slideshow = new SlideshowMedia({ win: e.w, api: e.api, info, log, emit, lang });
+    slideshow.install();
+    transitions = new SlideTransitions({ win: e.w, api: e.api, info, log });
+    transitions.install();
+    e.api.asc_registerCallback('asc_onEndDemonstration', () => {
+      const box = e.w.document.getElementById('owv-present');
+      if (box) box.remove();
+      lowerEditorFrame();
+      emit('presentEnd', null);
+    });
+  } catch (err) {
+    log('slideshow media not installed: ' + err.message);
+  }
+}
+
+/** Slideshow over the whole viewer frame (the host makes the frame full screen if it wants), from slide `slide` (0-based). */
+function present({ slide = 0 } = {}) {
+  const e = editorApi();
+  if (!doc || !e || !e.api || state.phase !== 'ready') throw new Error('no document is open');
+  if (doc.docType !== 'slide') throw new Error('not a presentation');
+  const { w, api } = e;
+  const count = api.getCountPages();
+  const start = Math.max(0, Math.min(count - 1, Number(slide) || 0));
+  const dm = api.WordControl.DemonstrationManager;
+  if (dm && dm.Mode) {
+    api.DemonstrationGoToSlide(start);
+    return { slide: start, count };
+  }
+  let box = w.document.getElementById('owv-present');
+  if (!box) {
+    box = w.document.createElement('div');
+    box.id = 'owv-present';
+    box.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;z-index:10000;background:#000;overflow:hidden';
+    w.document.body.append(box);
+  }
+  raiseEditorFrame(w);
+  api.StartDemonstration('owv-present', start);
+  w.focus();
+  return { slide: start, count };
+}
+
+// The editor frame sits below the viewer's own toolbar: while the slideshow runs it covers the whole viewer page.
+let raisedFrame = null;
+function raiseEditorFrame(w) {
+  const f = w.frameElement;
+  if (!f || raisedFrame) return;
+  raisedFrame = { f, css: f.style.cssText };
+  f.style.cssText += ';position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483000;border:0';
+  w.dispatchEvent(new w.Event('resize'));
+}
+function lowerEditorFrame() {
+  if (!raisedFrame) return;
+  const { f, css } = raisedFrame;
+  raisedFrame = null;
+  f.style.cssText = css;
+  try { f.contentWindow.dispatchEvent(new f.contentWindow.Event('resize')); } catch { /* frame gone */ }
+}
+
+function presentation({ action, slide } = {}) {
+  const e = editorApi();
+  const dm = e && e.api && e.api.WordControl.DemonstrationManager;
+  if (!dm || !dm.Mode) throw new Error('no slideshow is running');
+  const api = e.api;
+  switch (action) {
+    case 'next': api.DemonstrationNextSlide(); break;
+    case 'prev': api.DemonstrationPrevSlide(); break;
+    case 'goto': api.DemonstrationGoToSlide(Math.max(0, Math.min(api.getCountPages() - 1, Number(slide) || 0))); break;
+    case 'end': api.EndDemonstration(); break;
+    default: throw new Error('unknown action: ' + action);
+  }
+  return { slide: dm.SlideNum, count: api.getCountPages(), running: !!dm.Mode };
 }
 
 function describe() {
@@ -483,6 +585,12 @@ const methods = {
   async convert(p) {
     const r = await convert(p);
     return [{ data: r.bytes.buffer, convertMs: r.convertMs, totalMs: r.totalMs }, [r.bytes.buffer]];
+  },
+  async present(p) {
+    return [present(p)];
+  },
+  async presentation(p) {
+    return [presentation(p)];
   },
   async close() {
     openSeq++;

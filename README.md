@@ -25,6 +25,7 @@ this code.
 | `x2t/prepare-package.mjs` | fixes a package before x2t: EMZ/WMZ pictures → EMF/WMF (x2t cannot read them); TCVN3 `U+00AD` → `U+F0AD` (the editor hides soft hyphens); `{restore: true}` undoes the second on save |
 | `fonts/vn-src/patch-vn-originals.py` | makes `fonts/vn-orig/patched/` (U+F0AD alias + missing glyphs) from the untouched ABC files |
 | `fonts/metric/`, `fonts/metric-src/` | open fonts with Word metrics (Georgia, Palatino, Century Gothic, Segoe UI, Cambria, Tahoma, ...) and the script that builds them |
+| `slideshow/` | slideshow additions: video/audio (`media.mjs`), PowerPoint 2010+ transitions (`transitions.mjs`), what the .pptx says about them (`pptx-media.mjs`) |
 | `fonts/local-fonts.mjs` | uses the fonts installed on the user's computer (`queryLocalFonts`) in the editor and in the PDF |
 | `fonts/math-compat.mjs`, `fonts/math/` | substitute fonts for MathType equations; `fonts/math-src/` builds them |
 | `build/x2t/` | builds `x2t.wasm` from source with Docker (`st` and `mt`), see `build/x2t/README.md` |
@@ -36,7 +37,7 @@ this code.
 ## Serving
 
 `node tools/serve.cjs [port] [--coi] [--config viewer.config.json]` serves the site below. The config file lists the pages that may embed the viewer
-(`{"frameAncestors": ["https://educora.vn", "https://*.educora.vn"]}`, example in `deploy/viewer.config.example.json`); edit it to change the domains,
+(`{"frameAncestors": ["https://app.example", "https://*.app.example"]}`, example in `deploy/viewer.config.example.json`); edit it to change the domains,
 the server re-reads it within 2 s. `*.x` matches subdomains only, so list `x` too. `--print-headers` shows the resulting header.
 Every URL used by the viewer is relative, so it can be deployed under any path of a static host.
 
@@ -70,10 +71,13 @@ Host → viewer: `{target: 'office-wasm-viewer', id, method, params}`; answers
 | `exportPdf` | – | `{data: ArrayBuffer, pdfBinBytes, x2tMs, mathPictures, timings}` |
 | `save` | `{to?: 'docx'\|'xlsx'\|'pptx'\|'out.docx'...}` (edit mode) | `{data: ArrayBuffer, name, x2tMs, timings}` |
 | `convert` | `{to: 'out.txt'\|'out.csv'\|..., name?, data?}` | `{data: ArrayBuffer, convertMs, totalMs}` |
+| `present` | `{slide?: number}` (presentations) | `{slide, count}`: slideshow over the whole frame from that slide (0-based) |
+| `presentation` | `{action: 'next'\|'prev'\|'goto'\|'end', slide?}` | `{slide, count, running}` |
 | `close`, `getState` | – | – / state |
 
 Events: `ready {version, x2t, source}`, `phase {phase, error}`, `log`, `editorError`, `editorWarning`,
-`pdf {name, data}` (the viewer's own print/download button), `modified {modified}` (edit mode: first change after open / after save).
+`pdf {name, data}` (the viewer's own print/download button), `modified {modified}` (edit mode: first change after open / after save),
+`slide {index, count}` and `presentEnd` (slideshow).
 
 Edit mode (`mode: 'edit'`): the full editor UI, editable, without a document server. A built-in single-user stand-in
 grants every lock and acknowledges every change, so typing, formatting, tables etc. work; nothing is persisted until
@@ -84,7 +88,28 @@ opened file are); the PDF export of an edited document uses the pictures of the 
 
 The viewer answers only its parent window, and only the origin given as `?host=<origin>` (the SDK sets it) or, without
 it, the origin of the first request. Page parameters: `x2t=prebuilt|st|mt`, `threads=N`,
-`mathFonts=embedded|installed-first|off`, `mode` (direct use).
+`mathFonts=embedded|installed-first|off`, `mode` (direct use), `lang=en|vi` (the viewer's own messages, e.g. in the slideshow).
+
+## Slideshow (presentations)
+
+`present` runs the editor's own slideshow (animations, timing, sdkjs transitions) over the whole viewer frame and adds
+what x2t drops on the way from .pptx to the editor model. `slideshow/pptx-media.mjs` reads those facts from the .pptx
+itself:
+
+- `slideshow/media.mjs`: embedded and linked video and audio. Click-to-play, autoplay, loop, trim, fade in/out,
+  "hide while not playing", audio that plays across N slides, transition sounds (and "stop previous sound"), sounds
+  of animation effects, play/pause by click and a small control bar. YouTube/Vimeo links open the embedded player
+  (needs network); formats the browser cannot play (wmv, avi) show a message instead of a black box. A click during
+  an autoplay clip does not spend an extra step.
+- `slideshow/transitions.mjs`: PowerPoint 2010+ transitions. x2t keeps only the fallback fade of those, so the viewer
+  draws them itself from the two slide pictures sdkjs prepares (2D patterns and CSS 3D: dissolve, checkerboard,
+  blinds, shapes, honeycomb, vortex, ripple, shred, glitter, cube/box/rotate/orbit, flip, gallery, conveyor, doors,
+  window, ferris wheel, fly through, curtains, wind, prestige, fracture, crush, peel off, page curl, airplane,
+  origami, ...). Fade, push, wipe, split, cover, uncover, clock, zoom and Morph are drawn by sdkjs.
+
+Not done: text-only emphasis effects (change font, font size, bold/underline flash) do not animate; transitions and
+effects are approximations of PowerPoint's, not pixel copies. The frame must be allowed `autoplay` and `fullscreen`
+(the SDK sets both). Checks: `office-wasm-sdk` → `npm run e2e:slideshow`.
 
 ## Fonts of the user's computer
 

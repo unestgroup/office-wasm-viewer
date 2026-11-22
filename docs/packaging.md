@@ -105,12 +105,12 @@ fetches only the files of the editor in use (17–23 MB per session, cached afte
 1. **Allowed domains** (`frame-ancestors`): browsers refuse to show the viewer inside any other page. The list is one small file:
 
    ```json
-   { "frameAncestors": ["https://educora.vn", "https://*.educora.vn", "https://mschool.vn", "https://*.mschool.vn"] }
+   { "frameAncestors": ["https://app.example", "https://*.app.example", "https://school.example", "https://*.school.example"] }
    ```
 
    `OFFICE_WASM_TOKEN_SECRET=... node tools/serve.cjs 8766 --site <dir> --config viewer.config.json` (example: `deploy/viewer.config.example.json`).
    - To change a domain, edit the file: the server re-reads it within 2 s, no restart, no repack. A file with an error is ignored and the old list stays (the log says why).
-   - `https://*.educora.vn` matches every subdomain (also `a.b.educora.vn`) but **not `educora.vn` itself**: list both (the server warns when one is missing).
+   - `https://*.app.example` matches every subdomain (also `a.b.app.example`) but **not `app.example` itself**: list both (the server warns when one is missing).
    - Accepted entries: `https://host`, `https://*.domain`, `https://host:port` (`:*` = any port); `http` only for `localhost` and `127.0.0.1`. Refused: `*`, `*.vn` (no registrable domain),
      paths, quotes, semicolons. `'self'` is added by the server (the editor runs in a frame of the viewer).
    - `node tools/serve.cjs --config viewer.config.json --print-headers` prints the resulting header. Other ways to give the list: env `OFFICE_WASM_FRAME_ANCESTORS` (comma separated)
@@ -119,7 +119,7 @@ fetches only the files of the editor in use (17–23 MB per session, cached afte
 2. **Signed URLs** (optional, add `"tokenScope": "viewer"` to the config): the host application's server signs the viewer URL with a secret that only it and the viewer site know:
    `<site>/s/<expires>.<signature>/` where `signature = base64url(HMAC-SHA256(secret, scope + "\n" + expires))`, `expires` = unix seconds, `scope` = `tokenScope`.
    All URLs of the viewer are relative, so the prefix is carried by the page, the worker and the editor frame. A request without a valid, unexpired token gets 403.
-   - Sign (Node, in your backend): `import { signViewerUrl } from 'office-wasm-sdk/server'; const url = signViewerUrl({ base: 'https://viewer.educora.vn', secret, ttlSeconds: 3600 });`
+   - Sign (Node, in your backend): `import { signViewerUrl } from 'office-wasm-sdk/server'; const url = signViewerUrl({ base: 'https://viewer.app.example', secret, ttlSeconds: 3600 });`
      and send `url` to the logged-in user's page: `OfficeViewer.create(box, { url })`.
    - The check is in `tools/serve.cjs` (plain Node, can sit behind nginx or Caddy as an upstream). The static examples in `deploy/` do not check tokens (an nginx/Caddy token check is not provided).
    - Keep the secret in the environment (`OFFICE_WASM_TOKEN_SECRET`, at least 16 characters), never in a page.
@@ -131,7 +131,7 @@ Ask a lawyer before relying on this for anything beyond "do not host my copy".
 
 Checked by `office-wasm-sdk/demo/e2e-access.cjs` (`npm run e2e:access`, 12/11 run: 23 of 23, on the source viewer and on a packed site with `--site`): 403 without token, with a wrong signature,
 expired, for another scope or with another secret; 301 without the trailing slash; the header value; from Chromium, `app.localhost` and `a.b.localhost` embed the viewer under `http://*.localhost:PORT`
-(docx opened in the editor, PDF exported) while bare `localhost`, `127.0.0.1` and a bad signature do not; editing the file adds `localhost` and `educora.vn`/`*.educora.vn` without a restart
+(docx opened in the editor, PDF exported) while bare `localhost`, `127.0.0.1` and a bad signature do not; editing the file adds `localhost` and `app.example`/`*.app.example` without a restart
 and the new domain then works; four kinds of invalid file (bad JSON, `*.vn`, an injected `;`, `http://` on a public host) leave the old list in force; removing a domain stops it at once.
 
 ## metafile-wasm

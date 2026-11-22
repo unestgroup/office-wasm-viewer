@@ -1,7 +1,7 @@
 // Static server for the office-wasm viewer. No dependencies.
 // usage: node tools/serve.cjs [port] [--host 127.0.0.1] [--coi] [--no-font-aliases] [--config <file>] [--site <dir>]
 //   port               default 8766
-//   --config <file>    JSON {"frameAncestors": ["https://educora.vn", "https://*.educora.vn"], "tokenScope": "viewer"}: which pages may embed
+//   --config <file>    JSON {"frameAncestors": ["https://app.example", "https://*.app.example"], "tokenScope": "viewer"}: which pages may embed
 //                      the viewer (and the token scope). Edit the file to change the domains: it is re-read within 2 s, no restart.
 //                      See deploy/viewer.config.example.json and tools/access-policy.cjs for the rules ("*." excludes the bare domain).
 //   --print-headers    print the Content-Security-Policy that results and exit (to check a config)
@@ -42,6 +42,7 @@ const METAFILE = path.resolve(process.env.METAFILE_WASM || path.join(ROOT, '..',
 const FILES = { '/': 'index.html', '/index.html': 'index.html', '/viewer.mjs': 'viewer.mjs', '/fonts/math-compat.mjs': 'fonts/math-compat.mjs', '/fonts/local-fonts.mjs': 'fonts/local-fonts.mjs', '/metafile.html': 'metafile.html', '/metafile.mjs': 'metafile.mjs', '/LICENSE': 'LICENSE', '/NOTICE.md': 'NOTICE.md' };
 const MOUNTS = [
   ['/x2t/', path.join(ROOT, 'x2t')],
+  ['/slideshow/', path.join(ROOT, 'slideshow')],
   ['/fonts/math/', path.join(ROOT, 'fonts', 'math')],
   ['/oo/', path.join(ART, 'onlyoffice-editor')],
   ['/wasm/prebuilt/', path.join(ART, 'x2t')],

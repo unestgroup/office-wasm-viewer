@@ -6,7 +6,7 @@
 //
 // Layers (every member sits at its final URL path under the web root, so extracting several layers into one directory
 // gives the site; nothing overlaps):
-//   core            index.html, viewer.mjs, x2t/ (client + worker), fonts/ (math fonts, local fonts), x2t-info.json, licences
+//   core            index.html, viewer.mjs, x2t/ (client + worker), slideshow/ (media in the slideshow), fonts/ (math fonts, local fonts), x2t-info.json, licences
 //   editor          oo/  sdkjs + web-apps + fonts + dictionaries of the editor, trimmed; the font list with the alias names
 //                   baked in (what tools/serve.cjs does per request) and fonts-manifest.json
 //   engine-st       wasm/st/        x2t.wasm single-threaded (our build)
@@ -233,11 +233,12 @@ const engineFor = Object.fromEntries(Object.keys(ENGINES).map((e) => [e, o.engin
   L.copy(path.join(ROOT, 'metafile.mjs'), 'metafile.mjs');
   for (const f of ['viewer.mjs', 'LICENSE', 'NOTICE.md', 'fonts/math-compat.mjs', 'fonts/local-fonts.mjs']) L.copy(path.join(ROOT, f), f);
   L.copyTree(path.join(ROOT, 'x2t'), 'x2t/');
+  L.copyTree(path.join(ROOT, 'slideshow'), 'slideshow/');
   L.copyTree(path.join(ROOT, 'fonts', 'math'), 'fonts/math/');
   L.put('x2t-info.json', JSON.stringify({ coi: o.coi, prebuilt: engineFor.prebuilt, st: engineFor.st, mt: engineFor.mt, apps: appSel }) + '\n');
   L.finish({
     license: 'AGPL-3.0-or-later', options: { coi: o.coi, engines: o.engines },
-    source: sourceText('core', ['Contents: index.html, viewer.mjs, x2t/, fonts/ (math-compat, local-fonts, math/), x2t-info.json.',
+    source: sourceText('core', ['Contents: index.html, viewer.mjs, x2t/, slideshow/, fonts/ (math-compat, local-fonts, math/), x2t-info.json.',
       'x2t-info.json says which engine layers were packed and whether the page is served cross-origin isolated (--coi at pack time',
       'only records what the server does; the headers come from your server, see deploy/).']),
   });

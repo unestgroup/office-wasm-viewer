@@ -15,7 +15,7 @@ server {
   # Pages allowed to embed the viewer. 'self' is required: the editor runs in a frame of the viewer page.
   # To change the domains edit this one line ("*.x" matches subdomains only, so list the bare domain too) and `nginx -s reload`.
   # (tools/serve.cjs --config <file> reads the same list from a JSON file, no reload needed.)
-  add_header Content-Security-Policy "frame-ancestors 'self' https://educora.vn https://*.educora.vn https://mschool.vn https://*.mschool.vn" always;
+  add_header Content-Security-Policy "frame-ancestors 'self' https://app.example https://*.app.example https://school.example https://*.school.example" always;
 
   # Only for the multi-threaded x2t build (the embedding page must be isolated too, see README):
   # add_header Cross-Origin-Opener-Policy same-origin always;
