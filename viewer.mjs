@@ -24,7 +24,7 @@ import { scanPresentationMedia } from './slideshow/pptx-media.mjs';
 import { SlideshowMedia } from './slideshow/media.mjs';
 import { SlideTransitions } from './slideshow/transitions.mjs';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const TAG = 'office-wasm-viewer';
 const ROOT = new URL('./', import.meta.url);
 const query = new URLSearchParams(location.search);
@@ -160,10 +160,11 @@ async function openDocument(name, bytes, mode = 'embedded', timeoutMs = 120000, 
     ? scanPresentationMedia(bytes).catch((e) => (log('media scan: ' + e.message), null))
     : Promise.resolve(null);
   try {
-    // x2t cannot read EMZ / WMZ pictures and the editor hides U+00AD (u with horn in TCVN3 text): fix the package first
+    // x2t cannot read EMZ / WMZ pictures, the editor hides U+00AD (u with horn in TCVN3 text) and ignores the theme fonts
+    // by language (themeFontLang): fix the package first
     const prepared = await preparePackage(bytes);
-    if (prepared.converted || prepared.tcvnFixed) {
-      log(`package prepared: ${prepared.converted} EMZ/WMZ pictures unpacked, ${prepared.tcvnFixed} TCVN3 parts fixed`);
+    if (prepared.converted || prepared.tcvnFixed || prepared.themeFixed) {
+      log(`package prepared: ${prepared.converted} EMZ/WMZ pictures unpacked, ${prepared.tcvnFixed} TCVN3 parts fixed, ${prepared.themeFixed} themes set to the fonts of their language`);
       bytes = prepared.bytes;
       tcvnFixed = prepared.tcvnFixed;
     }
@@ -264,6 +265,7 @@ function mountEditor(mode) {
   const tOpen = now();
   setPhase('loading-editor');
   const edit = mode === 'edit';
+  const current = doc;
   state.modified = false;
   const config = {
     // 'embedded' = light viewer, 'desktop' = full editor UI in view mode, 'edit' = full editor UI, editable
@@ -313,8 +315,21 @@ function mountEditor(mode) {
       list: [{ id: 1, idOriginal: 'viewer', username: 'Viewer', indexUser: 1, connectionId: 'c1', isCloseCoAuthoring: false, view: !edit }],
     }),
     getImageURL: async (name) => doc?.mediaUrls[String(name).replace(/^.*[\\/]/, '')] || '',
+    onAuth: () => registerMedia(current),
     onMessage: edit ? editServer() : () => {},
   });
+}
+
+// Document Server answers "documentOpen" with the URLs of the pictures next to Editor.bin, and sdkjs keeps them in
+// AscCommon.g_oDocumentUrls. The mock server in api.js sends Editor.bin only, so code that fetches a picture by
+// itself instead of through getImageURL (the slideshow's GIF check, AscCommon.getFullImageSrc2) got a relative
+// URL and a 404. onAuth runs after the mock queues documentOpen and before the frame receives it.
+function registerMedia(current) {
+  const w = editor && editor.getIframe && editor.getIframe()?.contentWindow;
+  const urls = w && w.AscCommon && w.AscCommon.g_oDocumentUrls;
+  if (!urls || doc !== current) return;
+  const prefix = urls.mediaPrefix || 'media/';
+  urls.addUrls(Object.fromEntries(Object.entries(current.mediaUrls).map(([n, u]) => [prefix + n, u])));
 }
 
 // ---------- slideshow (presentations) ----------

@@ -8,6 +8,12 @@
 // 2. TCVN3 text: the letter u with horn is byte 0xAD in the Vietnamese legacy fonts (.VnTime, .VnTimeH), which is U+00AD
 //    (soft hyphen) in the document. The editor never draws a soft hyphen. In runs that use those fonts it is rewritten to
 //    U+F0AD, where the pack's versions of the fonts have the same glyph (fonts/vn-orig/patched, fonts/vn).
+// 3. Theme fonts by language (Word): a theme lists one font per script besides latin / ea / cs (<a:font script="Viet"
+//    typeface="Times New Roman"/>), and word/settings.xml says which languages pick from that list (<w:themeFontLang
+//    w:val="vi-VN"/>). Word then uses the font of that script for the theme font: majorHAnsi in a Vietnamese document
+//    is Times New Roman, not the latin Cambria (ECMA-376 Part 1, 17.15.1.88 themeFontLang). The editor keeps only
+//    latin / ea / cs of a theme and no themeFontLang, so the latin / ea / cs fonts of the theme are set to the fonts
+//    Word would use. The editor does not write the script list back either, so a saved file keeps the fonts Word showed.
 const SIG_LOCAL = 0x04034b50;
 const SIG_CENTRAL = 0x02014b50;
 const SIG_EOCD = 0x06054b50;
@@ -88,10 +94,89 @@ const VN_FONT = /\.Vn[A-Za-z]*/;
 const TCVN_PARTS = /^(word\/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml|ppt\/(slides|notesSlides)\/[^/]+\.xml)$/;
 
 const FONT_PARTS = /^(word\/(document|styles|numbering|fontTable|header\d*|footer\d*|footnotes|endnotes|comments|theme\/theme\d*)\.xml|ppt\/(slides|slideMasters|slideLayouts|notesSlides|theme)\/[^/]+\.xml|ppt\/presentation\.xml|xl\/styles\.xml|xl\/sharedStrings\.xml|xl\/theme\/theme\d*\.xml)$/;
-const FONT_ATTR = /(?:w:(?:ascii|hAnsi|cs|eastAsia)|typeface)="([^"+][^"]*)"|<w:font w:name="([^"]+)"|<(?:x:)?name val="([^"]+)"/g;
+const FONT_ATTR = /\stypeface="([^"+][^"]*)"|<w:font w:name="([^"]+)"|<(?:x:)?name val="([^"]+)"/g;
+const RFONTS_ATTR = /\sw:(?:ascii|hAnsi|cs|eastAsia)="([^"+][^"]*)"/g;
+const THEME_PART = /(^|\/)theme\/theme\d*\.xml$/;
 
 // letters only Vietnamese needs (the others are in Latin-1): a font without them shows boxes
 const VIETNAMESE_ONLY = /[ĂăĐđƠơƯưẠ-ỹ]/;
+
+// Script of the theme font list (DrawingML script names) that a language of themeFontLang picks, per attribute:
+// val = all text that is not East Asian or complex script, so only a language written in Latin letters can change it;
+// eastAsia = East Asian text (ea font); bidi = complex script text (cs font). Languages without an entry change nothing.
+const THEME_SCRIPTS = {
+  val: { vi: 'Viet' },
+  eastAsia: { ja: 'Jpan', ko: 'Hang', zh: 'Hans', 'zh-tw': 'Hant', 'zh-hk': 'Hant', 'zh-mo': 'Hant' },
+  bidi: { ar: 'Arab', fa: 'Arab', ur: 'Arab', he: 'Hebr', yi: 'Hebr', th: 'Thai', lo: 'Laoo', km: 'Khmr', hi: 'Deva', mr: 'Deva', ne: 'Deva', bn: 'Beng', gu: 'Gujr', pa: 'Guru', ta: 'Taml', te: 'Telu', kn: 'Knda', ml: 'Mlym', or: 'Orya', si: 'Sinh', syr: 'Syrc', dv: 'Thaa', bo: 'Tibt', am: 'Ethi', ug: 'Uigh' },
+};
+const THEME_SLOTS = { val: 'latin', eastAsia: 'ea', bidi: 'cs' };
+const REL_THEME = /\/relationships\/theme$/;
+const REL_SETTINGS = /\/relationships\/settings$/;
+
+const xmlAttr = (tag, name) => {
+  const m = new RegExp('\\s' + name + '="([^"]*)"').exec(tag);
+  return m ? m[1] : null;
+};
+
+function scriptOf(kind, lang) {
+  const l = String(lang || '').toLowerCase();
+  const table = THEME_SCRIPTS[kind];
+  return table[l] || table[l.split('-')[0]] || null;
+}
+
+/** {latin?, ea?, cs?} script names that word/settings.xml selects with themeFontLang; null when none. */
+function themeScripts(settingsXml) {
+  const tag = /<w:themeFontLang\b[^>]*>/.exec(settingsXml || '');
+  if (!tag) return null;
+  const out = {};
+  for (const [kind, slot] of Object.entries(THEME_SLOTS)) {
+    const script = scriptOf(kind, xmlAttr(tag[0], kind === 'val' ? 'w:val' : 'w:' + kind));
+    if (script) out[slot] = script;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** The theme with the latin / ea / cs fonts of majorFont and minorFont set to the fonts of `scripts`; null when unchanged. */
+function applyThemeScripts(themeXml, scripts) {
+  const out = themeXml.replace(/<a:(majorFont|minorFont)>([\s\S]*?)<\/a:\1>/g, (all, kind, body) => {
+    const byScript = {};
+    for (const m of body.matchAll(/<a:font\b[^>]*>/g)) {
+      const script = xmlAttr(m[0], 'script');
+      const face = xmlAttr(m[0], 'typeface');
+      if (script && face) byScript[script] = face;
+    }
+    // the whole element is replaced: panose / pitchFamily / charset describe the font that is no longer used
+    const fixed = body.replace(/<a:(latin|ea|cs)\b[^>]*>/g, (tag, slot) => {
+      const face = scripts[slot] && byScript[scripts[slot]];
+      if (!face || xmlAttr(tag, 'typeface') === face) return tag;
+      return '<a:' + slot + ' typeface="' + face + '"' + (tag.endsWith('/>') ? '/>' : '>');
+    });
+    return '<a:' + kind + '>' + fixed + '</a:' + kind + '>';
+  });
+  return out === themeXml ? null : out;
+}
+
+/** Targets of the relationships of word/document.xml whose type matches `type`, as part names. */
+function relTargets(relsXml, type) {
+  const out = [];
+  for (const m of (relsXml || '').matchAll(/<Relationship\b[^>]*>/g)) {
+    if (!type.test(xmlAttr(m[0], 'Type') || '') || xmlAttr(m[0], 'TargetMode') === 'External') continue;
+    const target = xmlAttr(m[0], 'Target') || '';
+    out.push(target.startsWith('/') ? target.slice(1) : 'word/' + target.replace(/^\.\//, ''));
+  }
+  return out;
+}
+
+/** Theme parts of a Word package to rewrite and the scripts to use: {parts: Set, scripts} or null. */
+async function themeFontPlan(pkg) {
+  if (!pkg.has('word/_rels/document.xml.rels')) return null;
+  const rels = await pkg.text('word/_rels/document.xml.rels');
+  const settings = relTargets(rels, REL_SETTINGS).find((n) => pkg.has(n));
+  const scripts = settings ? themeScripts(await pkg.text(settings)) : null;
+  if (!scripts) return null;
+  const parts = new Set(relTargets(rels, REL_THEME).filter((n) => pkg.has(n)));
+  return parts.size ? { parts, scripts } : null;
+}
 
 /** Names of the fonts a Word / PowerPoint / Excel file uses (run fonts, styles, theme, font table), in order of first use. */
 export async function fontNamesOf(zip) {
@@ -125,16 +210,24 @@ export async function scanDocument(zip) {
   try {
     const dv = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
     const entries = readEntries(zip, dv);
-    if (!entries) return [];
+    if (!entries) return { fonts: [], vietnamese };
     const dec = new TextDecoder();
+    // the theme fonts as the editor will get them (3.), so a font Word does not use is not asked for
+    const plan = await themeFontPlan(openPackage(zip)).catch(() => null);
+    const add = (name) => {
+      const n = (name || '').trim();
+      if (n && !n.startsWith('+') && n.length < 80) found.add(n);
+    };
     for (const e of entries) {
       if (!FONT_PARTS.test(e.name)) continue;
-      const xml = dec.decode(await plainBytes(zip, dv, e));
+      let xml = dec.decode(await plainBytes(zip, dv, e));
+      if (plan && plan.parts.has(e.name)) xml = applyThemeScripts(xml, plan.scripts) ?? xml;
       if (!vietnamese && VIETNAMESE_ONLY.test(xml)) vietnamese = true;
-      for (const m of xml.matchAll(FONT_ATTR)) {
-        const n = (m[1] || m[2] || m[3]).trim();
-        if (n && !n.startsWith('+') && n.length < 80) found.add(n);
-      }
+      // the per-script list of a theme is not used by the editor (3.)
+      if (THEME_PART.test(e.name)) xml = xml.replace(/<a:font\b[^>]*>/g, '');
+      for (const m of xml.matchAll(FONT_ATTR)) add(m[1] || m[2] || m[3]);
+      // w:ascii ... of run fonts only: the same attribute names of <w:lang> hold languages (w:eastAsia="zh-TW")
+      for (const m of xml.matchAll(/<w:rFonts\b[^>]*>/g)) for (const a of m[0].matchAll(RFONTS_ATTR)) add(a[1]);
     }
   } catch { /* not a readable package: no names */ }
   return { fonts: [...found], vietnamese };
@@ -186,11 +279,11 @@ function fixTcvnText(xml, name, styles, from = SHY, to = SHY_ALIAS) {
  * @param {Uint8Array} zip an OOXML package
  * @param {{restore?: boolean}} [options] restore: undo the TCVN3 rewrite (U+F0AD back to U+00AD, which is what Word and the
  *   real fonts expect) in a package the editor wrote; pictures are left alone then
- * @returns {Promise<{bytes: Uint8Array, converted: number, tcvnFixed: number}>} converted = pictures turned into EMF / WMF,
- *   tcvnFixed = parts in which U+00AD was rewritten
+ * @returns {Promise<{bytes: Uint8Array, converted: number, tcvnFixed: number, themeFixed: number}>} converted = pictures turned into EMF / WMF,
+ *   tcvnFixed = parts in which U+00AD was rewritten, themeFixed = theme parts set to the fonts of their language
  */
 export async function preparePackage(zip, { restore = false } = {}) {
-  const same = { bytes: zip, converted: 0, tcvnFixed: 0 };
+  const same = { bytes: zip, converted: 0, tcvnFixed: 0, themeFixed: 0 };
   try {
     if (zip.length < 22) return same;
     const dv = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
@@ -246,7 +339,16 @@ export async function preparePackage(zip, { restore = false } = {}) {
       const fixed = restore ? fixTcvnText(xml, o.name, styles, SHY_ALIAS, SHY) : fixTcvnText(xml, o.name, styles);
       if (fixed) { o.data = enc.encode(fixed); tcvnFixed++; }
     }
-    if (!renamed.size && !tcvnFixed) return same;
+    // 3. Theme fonts by language (only on the way in: a package the editor wrote has no script list left)
+    let themeFixed = 0;
+    const plan = restore ? null : await themeFontPlan(openPackage(zip)).catch(() => null);
+    for (const o of out) {
+      if (!plan || !plan.parts.has(o.name)) continue;
+      const xml = o.data ? dec.decode(o.data) : dec.decode(await plainBytes(zip, dv, o.e));
+      const fixed = applyThemeScripts(xml, plan.scripts);
+      if (fixed) { o.data = enc.encode(fixed); themeFixed++; }
+    }
+    if (!renamed.size && !tcvnFixed && !themeFixed) return same;
 
     // new package: the changed parts stored uncompressed, everything else copied as it was
     const chunks = [];
@@ -271,7 +373,7 @@ export async function preparePackage(zip, { restore = false } = {}) {
     }
     const cd = cat(...central);
     chunks.push(cd, cat(u32(SIG_EOCD), u16(0), u16(0), u16(out.length), u16(out.length), u32(cd.length), u32(pos), u16(0)));
-    return { bytes: cat(...chunks), converted: renamed.size, tcvnFixed };
+    return { bytes: cat(...chunks), converted: renamed.size, tcvnFixed, themeFixed };
   } catch {
     return same;
   }

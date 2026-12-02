@@ -14,7 +14,9 @@ Ba repo anh em cùng thư mục cha (E:\Projects\OnlyOffice), cả ba công khai
 ## Dữ liệu và kiểm thử
 - `artifacts/` và `upstream/` không vào git (build/tải riêng, sha512 ở `artifacts/*.sha512`). Sau mỗi lần thay gói editor: `npm run font-pack` rồi `npm run font-pack:check` (gói font không được còn Arial/Calibri).
 - Cổng e2e: 8765 (host demo) / 8766 (viewer); test truy cập 9765 / 9766. Kiểm thử tích hợp chạy ở `../office-wasm-sdk` (`npm run e2e`, `npm run e2e:access`), cần repo này ngay cạnh (hoặc `OFFICE_WASM_VIEWER`).
-- Lỗi có sẵn, không phải hồi quy: `emf-math.docx [edit]` báo "marker not found" cả trên bản nguồn.
+- Mọi mẫu e2e phải đạt cả 3 chế độ (embedded/desktop/edit), có và không có `--local-fonts`. Lỗi "marker not found" ở chế độ sửa trước đây là do bài kiểm nhấp trúng hình (đã sửa 02/12, `docs/analysis.md` mục 18).
+- So PDF với Word: xuất PDF tham chiếu bằng Word COM. Trích văn bản bằng pdf.js/PDFium/poppler, không dùng MuPDF, vì MuPDF làm mất dấu cách sau chữ Việt dựng sẵn ở PDF của viewer.
+- Mẫu tài liệu thật của người dùng (có tên người) không vào git.
 
 ## Đóng gói (`docs/packaging.md` là tài liệu chính)
 - `npm run pack` (`tools/pack.mjs`): lớp `core`, `editor`, `engine-st|mt|prebuilt` + `site/` ghép (member nằm đúng đường dẫn URL; giải nhiều lớp vào một thư mục là ra site). Từ chối cây git bẩn (`--allow-dirty` chỉ để thử, gói bị gắn `-dirty`). `pack:verify` kiểm sha256; `site/` là hard link tới file lớp, không sửa tay. `dist/` không vào git.
@@ -34,7 +36,8 @@ Ba repo anh em cùng thư mục cha (E:\Projects\OnlyOffice), cả ba công khai
 - `present`/`presentation` + sự kiện `slide`, `presentEnd`. Chế độ embedded: app embed để bản trình chiếu ở "demonstration only" (slide hiển thị BẰNG một phiên trình chiếu, `End()` của sdkjs thoát ngay) → viewer bọc `DemonstrationManager.End` để Esc / hết slide / `presentation('end')` vẫn phát `presentEnd` khi đang `present()` (v0.3.1). Khi trình chiếu, iframe editor được phóng `position:fixed` phủ khung (`raiseEditorFrame`) để che thanh công cụ.
 - x2t làm mất: trim/fade/link video, âm thanh chuyển trang, hiệu ứng chuyển trang PowerPoint 2010+ (chỉ giữ mc:Fallback = fade) → `pptx-media.mjs` đọc thẳng từ .pptx; `media.mjs` phát video/audio, `transitions.mjs` tự vẽ chuyển trang (móc `Transition.Start/End` của sdkjs).
 - p14:trim `end` = thời lượng cắt ở CUỐI clip; p14:fade dùng thuộc tính `in`/`out`. Âm thanh của hiệu ứng nằm ở `subTnLst` mà sdkjs không chạy → móc `setState`.
-- Chưa làm: hiệu ứng nhấn mạnh chỉ đổi chữ (đổi font/cỡ, nháy đậm, gạch chân). Kiểm: `npm run e2e:slideshow` ở office-wasm-sdk (17/17).
+- Chưa làm: hiệu ứng nhấn mạnh chỉ đổi chữ (đổi font/cỡ, nháy đậm, gạch chân). Kiểm: `npm run e2e:slideshow` ở office-wasm-sdk (20/20).
+- Ảnh trong frame editor: hook `getImageURL` + `g_oDocumentUrls` (viewer nạp `media/*` ở `onAuth`, vì mock `api.js` chỉ gửi Editor.bin); thiếu bảng này thì GIF check của trình chiếu 404 và GIF động không chạy.
 
 ## Tài liệu
 `docs/analysis.md` (đọc đầu tiên), `docs/packaging.md`, `README.md`, `build/x2t/README.md`, `fonts/metric/SOURCE.md`.

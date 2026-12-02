@@ -106,6 +106,141 @@ export function coversAll(u8, info, codePoints) {
 
 const VIETNAMESE = [...'ăâđêôơưĂÂĐÊÔƠƯàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ'].map((c) => c.codePointAt(0));
 
+// ---------- font collections (.ttc) ----------
+// Windows keeps Cambria Regular only in cambria.ttc (with Cambria Math) and the Local Font Access API hands the whole
+// collection for that face (FontData.blob() has no face index). The face that the item's family + style point to is
+// rebuilt as a font file of its own (OpenType spec: table offsets of a collection count from the start of the file;
+// table records sorted by tag; tables on 4-byte bounds; head.checkSumAdjustment = 0xB1B0AFBA - sum of the file;
+// DSIG dropped, the signature of the collection does not hold for one face).
+const MAX_FACES = 1024;
+const isSfntTag = (t) => t === 0x00010000 || t === 0x4f54544f || t === 0x74727565;
+
+/** Offsets of the table directories of the faces of a collection ([] when not a collection / damaged). */
+export function collectionFaceOffsets(u8) {
+  if (u8.length < 12) return [];
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (u32(dv, 0) !== 0x74746366) return [];
+  const n = u32(dv, 8);
+  if (n > MAX_FACES || 12 + 4 * n > u8.length) return [];
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const off = u32(dv, 12 + 4 * i);
+    if (off + 12 <= u8.length && isSfntTag(u32(dv, off))) out.push(off);
+  }
+  return out;
+}
+
+/** Table records of the face at `off`; null when a table lies outside the file or the tables add up to more than the file. */
+function faceTables(u8, off) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (off + 12 > u8.length) return null;
+  const n = dv.getUint16(off + 4, false);
+  if (off + 12 + 16 * n > u8.length) return null;
+  const tables = [];
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const p = off + 12 + 16 * i;
+    const t = { tag: u32(dv, p), checksum: u32(dv, p + 4), offset: u32(dv, p + 8), length: u32(dv, p + 12) };
+    if (t.offset + t.length > u8.length) return null;
+    total += t.length;
+    tables.push(t);
+  }
+  return total <= u8.length ? tables : null;
+}
+
+/** Names of a face (name table): Windows Unicode US English first, then other Windows, then Mac Roman. */
+function faceNames(u8, tables) {
+  const t = tables.find((x) => x.tag === 0x6e616d65);
+  const out = {};
+  if (!t || t.length < 6) return out;
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const count = dv.getUint16(t.offset + 2, false);
+  const strings = t.offset + dv.getUint16(t.offset + 4, false);
+  const want = { 1: 'family', 2: 'style', 4: 'full', 16: 'typoFamily', 17: 'typoStyle' };
+  const rank = {};
+  for (let i = 0; i < count; i++) {
+    const p = t.offset + 6 + 12 * i;
+    if (p + 12 > t.offset + t.length) break;
+    const [plat, enc, lang, id, len, so] = [0, 2, 4, 6, 8, 10].map((k) => dv.getUint16(p + k, false));
+    const key = want[id];
+    if (!key) continue;
+    const r = plat === 3 && (enc === 1 || enc === 10) ? (lang === 0x409 ? 0 : 1) : plat === 1 && enc === 0 && lang === 0 ? 2 : -1;
+    if (r < 0 || (key in rank && rank[key] <= r)) continue;
+    const s = strings + so;
+    if (s + len > u8.length || len > 1024) continue;
+    let text = '';
+    if (r < 2) for (let k = 0; k + 1 < len; k += 2) text += String.fromCharCode((u8[s + k] << 8) | u8[s + k + 1]);
+    else for (let k = 0; k < len; k++) text += String.fromCharCode(u8[s + k]);
+    out[key] = text.replace(/\0/g, '').trim();
+    rank[key] = r;
+  }
+  return out;
+}
+
+/** The face at `off` of a collection as a font file of its own; null when the file is damaged. */
+export function extractCollectionFace(u8, off) {
+  const tables = faceTables(u8, off);
+  if (!tables) return null;
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const keep = tables.filter((t) => t.tag !== 0x44534947).sort((a, b) => a.tag - b.tag);
+  const n = keep.length;
+  if (!n) return null;
+  let size = 12 + 16 * n;
+  const at = keep.map((t) => { const p = size; size += (t.length + 3) & ~3; return p; });
+  const out = new Uint8Array(size);
+  const ov = new DataView(out.buffer);
+  let pow = 1;
+  let log = 0;
+  while (pow * 2 <= n) { pow *= 2; log++; }
+  ov.setUint32(0, u32(dv, off), false);
+  ov.setUint16(4, n, false);
+  ov.setUint16(6, pow * 16, false);
+  ov.setUint16(8, log, false);
+  ov.setUint16(10, n * 16 - pow * 16, false);
+  let headAt = -1;
+  keep.forEach((t, i) => {
+    const p = 12 + 16 * i;
+    ov.setUint32(p, t.tag, false);
+    ov.setUint32(p + 4, t.checksum, false);
+    ov.setUint32(p + 8, at[i], false);
+    ov.setUint32(p + 12, t.length, false);
+    out.set(u8.subarray(t.offset, t.offset + t.length), at[i]);
+    if (t.tag === 0x68656164 && t.length >= 12) headAt = at[i];
+  });
+  if (headAt >= 0) {
+    ov.setUint32(headAt + 8, 0, false);
+    let sum = 0;
+    for (let p = 0; p < size; p += 4) sum = (sum + ov.getUint32(p, false)) >>> 0;
+    ov.setUint32(headAt + 8, (0xb1b0afba - sum) >>> 0, false);
+  }
+  return out;
+}
+
+/**
+ * The face of a collection that `family` + `style` point to, as a font file of its own; null when there is none.
+ * The family matches the family name (name ID 1 or 16) or the full name (ID 4, taken as Regular); with a `style` the
+ * face must be in the same slot. Without a `style`: the only match, or the Regular one of several.
+ */
+export function pickCollectionFace(u8, family, style) {
+  const want = String(family || '').trim().toLowerCase();
+  const wantSlot = style ? slotOfStyle(style) : null;
+  if (!want || (style && !wantSlot)) return null;
+  const hits = [];
+  for (const off of collectionFaceOffsets(u8)) {
+    const tables = faceTables(u8, off);
+    if (!tables) continue;
+    const nm = faceNames(u8, tables);
+    const fams = [nm.family, nm.typoFamily].filter(Boolean).map((s) => s.toLowerCase());
+    let slot;
+    if (fams.includes(want)) slot = slotOfStyle((nm.typoFamily && nm.typoFamily.toLowerCase() === want ? nm.typoStyle || nm.style : nm.style) || 'Regular');
+    else if (nm.full && nm.full.toLowerCase() === want) slot = 'Regular';
+    else continue;
+    if (slot) hits.push({ off, slot });
+  }
+  const hit = wantSlot ? hits.find((h) => h.slot === wantSlot) : hits.length === 1 ? hits[0] : hits.find((h) => h.slot === 'Regular');
+  return hit ? extractCollectionFace(u8, hit.off) : null;
+}
+
 /** 'Regular' | 'Italic' | 'Bold' | 'BoldItalic' | null (Light, Semibold ... are other weights: not one of the four slots). */
 export function slotOfStyle(style) {
   const s = String(style || '');
@@ -128,10 +263,16 @@ export function prepareLocalFonts(list, need = {}) {
   const skipped = [];
   for (const item of list || []) {
     const name = String(item.family || '').trim();
-    const data = item.data instanceof Uint8Array ? item.data : new Uint8Array(item.data);
-    const info = fontInfo(data);
+    let data = item.data instanceof Uint8Array ? item.data : new Uint8Array(item.data);
+    let info = fontInfo(data);
     if (!name || !info) { skipped.push((name || '?') + ': not a font file'); continue; }
-    if (info.collection) { skipped.push(name + ': font collection (.ttc) is not supported'); continue; }
+    if (info.collection) {
+      // a collection: take the face the item names out of it
+      const face = pickCollectionFace(data, name, item.style);
+      info = face && fontInfo(face);
+      if (!info || info.collection) { skipped.push(name + (item.style ? ' ' + item.style : '') + ': no such face in the font collection (.ttc)'); continue; }
+      data = face;
+    }
     const slot = (item.style ? slotOfStyle(item.style) : info.bold ? (info.italic ? 'BoldItalic' : 'Bold') : info.italic ? 'Italic' : 'Regular');
     if (!slot) { skipped.push(name + ' ' + item.style + ': other weight'); continue; }
     const fam = byName.get(name.toLowerCase()) || { name, styles: {}, infos: {}, restricted: false };
@@ -142,6 +283,14 @@ export function prepareLocalFonts(list, need = {}) {
     if (info.fsType & 0x0002) fam.restricted = true;
   }
   for (const [key, f] of byName) {
+    // Several files but no Regular (unreadable, too large, a face the collection lacks ...): the editor would lay out
+    // plain text with the glyph ids of one file and the PDF would draw them from another (wrong accents, all bold).
+    // The pack substitute stays for the whole family. A family of one file is used as it is.
+    if (!f.styles.Regular && Object.keys(f.styles).length > 1) {
+      skipped.push(f.name + ': no Regular font among its files, the pack font stays');
+      byName.delete(key);
+      continue;
+    }
     if (need.vietnamese && Object.values(f.infos).some((i) => !i.vietnamese)) {
       skipped.push(f.name + ': lacks Vietnamese letters, the pack font stays');
       byName.delete(key);

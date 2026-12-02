@@ -92,8 +92,8 @@ AGPL: users who reach the viewer over a network must be offered the source of th
 Both are run from `office-wasm-sdk`, with the packed site served by `node tools/serve.cjs 8766 --site <dir>`:
 
 - `node tools/trace-requests.cjs --viewer-url http://127.0.0.1:8766/ --baseline out/trace-source.json`: opens 6 documents (docx, xlsx, pptx, EMF math, Word and Vietnamese fonts) in embedded and edit mode, exports PDF, and compares every
-  request with the same run on the unpacked source: the same 307 files, the same known 404s (upstream references the editor never needs), nothing new.
-- `node demo/e2e.cjs --viewer-url http://127.0.0.1:8766/ --modes embedded,desktop,edit ...`: all PASS (open, PDF, text extraction, edit and save) except `emf-math.docx [edit]` ("marker not found", which fails the same way on the unpacked source),
+  request with the same run on the unpacked source: the same 303 files and no failed request (the editor pages, `oo/themes.json` and the header icons come from `tools/editor-overlay.cjs`, see `docs/analysis.md` section 18).
+- `node demo/e2e.cjs --viewer-url http://127.0.0.1:8766/ --modes embedded,desktop,edit ...`: all PASS with no console or HTTP error (open, PDF, text extraction, edit and save),
   also from a directory that holds only `core` + `editor` + `engine-st` extracted from their archives, and from a `--apps word` pack for Word documents.
 
 ## Access control: only your applications load the viewer

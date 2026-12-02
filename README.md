@@ -22,7 +22,7 @@ this code.
 | `x2t/` | `X2tClient` (promise API), the worker, format ids |
 | `fonts/font-aliases.cjs` | adds metric-compatible names to `sdkjs/common/AllFonts.js` (Times New Roman → Tinos, ...) |
 | `tools/font-pack.cjs`, `fonts/font-pack.cjs`, `fonts/vn*/` | prepares the font pack after a build: removes Arial/Calibri, adds .VnTime/.VnTimeH (`--vn original\|open`), rewrites `AllFonts.js` (see NOTICE.md) |
-| `x2t/prepare-package.mjs` | fixes a package before x2t: EMZ/WMZ pictures → EMF/WMF (x2t cannot read them); TCVN3 `U+00AD` → `U+F0AD` (the editor hides soft hyphens); `{restore: true}` undoes the second on save |
+| `x2t/prepare-package.mjs` | fixes a package before x2t: EMZ/WMZ pictures → EMF/WMF (x2t cannot read them); TCVN3 `U+00AD` → `U+F0AD` (the editor hides soft hyphens); theme fonts set to the fonts Word picks for the document language (`themeFontLang`, e.g. Times New Roman instead of Cambria in a Vietnamese document; the editor ignores both); `{restore: true}` undoes the TCVN3 rewrite on save |
 | `fonts/vn-src/patch-vn-originals.py` | makes `fonts/vn-orig/patched/` (U+F0AD alias + missing glyphs) from the untouched ABC files |
 | `fonts/metric/`, `fonts/metric-src/` | open fonts with Word metrics (Georgia, Palatino, Century Gothic, Segoe UI, Cambria, Tahoma, ...) and the script that builds them |
 | `slideshow/` | slideshow additions: video/audio (`media.mjs`), PowerPoint 2010+ transitions (`transitions.mjs`), what the .pptx says about them (`pptx-media.mjs`) |
@@ -30,6 +30,7 @@ this code.
 | `fonts/math-compat.mjs`, `fonts/math/` | substitute fonts for MathType equations; `fonts/math-src/` builds them |
 | `build/x2t/` | builds `x2t.wasm` from source with Docker (`st` and `mt`), see `build/x2t/README.md` |
 | `tools/serve.cjs` | static server for the viewer (dev and reference for the production headers) |
+| `tools/editor-overlay.cjs`, `editor-overlay/` | what the viewer changes in or adds to the editor build, the same from source (`serve.cjs`) and packed (`pack.mjs`): pages without dead `@@SRC_ROOT@@` scripts or the service worker registration, `oo/themes.json`, header icons |
 | `tools/x2t-smoke.cjs`, `tools/x2t-run.cjs` | x2t conversion matrix under Node |
 | `artifacts/` (not in git) | CryptPad sdkjs/web-apps zip, prebuilt and self-built x2t |
 | `upstream/` (not in git) | clone of cryptpad/onlyoffice-x2t-wasm used by the build |
@@ -121,8 +122,9 @@ so Arial installed or not gives the same result. For fidelity with Word on Windo
 2. **Local fonts** (opt in, Chromium only): the host calls `queryLocalFonts()` in a click handler (permission prompt), reads the fonts of
    the document (`fontNames`), and passes them in `open({localFonts})` (the SDK does this with `enableLocalFonts()` / `open({localFonts: true})`).
    The viewer adds them to the editor's font list through a hook on the last line of `AllFonts.js` (`font-pack.cjs` adds it) and to x2t's
-   `/working/fonts`. The PDF then embeds the user's fonts: fonts with `fsType` "restricted" are shown but kept out of the PDF; `.ttc` is not
-   supported; a font that lacks a Vietnamese letter is not used when the document has Vietnamese text (the editor cannot borrow glyphs from
+   `/working/fonts`. The PDF then embeds the user's fonts: fonts with `fsType` "restricted" are shown but kept out of the PDF; from a `.ttc`
+   collection the face the item names is taken out (`{family, style}`), and a family of several files without a Regular one is left
+   to the pack; a font that lacks a Vietnamese letter is not used when the document has Vietnamese text (the editor cannot borrow glyphs from
    another font, it would draw boxes), the pack substitute stays.
 
 Deploy list: add `fonts/local-fonts.mjs` and `fonts/metric/` (copied into the font pack by `tools/font-pack.cjs`); re-run
