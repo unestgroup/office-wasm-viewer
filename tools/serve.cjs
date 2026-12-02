@@ -35,6 +35,7 @@ const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const { addFontAliases } = require('../fonts/font-aliases.cjs');
 const { parseOrigins, readConfig } = require('./access-policy.cjs');
+const { EDITOR_PAGE, fixEditorPage, overlayFiles } = require('./editor-overlay.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const ART = path.join(ROOT, 'artifacts');
@@ -52,6 +53,8 @@ const MOUNTS = [
   ['/metafile/src/', path.join(METAFILE, 'src')],
   ['/metafile/artifacts/metafile-st/', path.join(METAFILE, 'artifacts', 'metafile-st')],
 ];
+// files the viewer adds to the editor build (tools/editor-overlay.cjs), by path without the leading slash
+const OVERLAY = overlayFiles(path.join(ART, 'onlyoffice-editor'));
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.md': 'text/plain; charset=utf-8',
@@ -135,6 +138,7 @@ function resolve(urlPath) {
     return file === SITE || file.startsWith(SITE + path.sep) ? file : null;
   }
   if (Object.hasOwn(FILES, urlPath)) return path.join(ROOT, FILES[urlPath]);
+  if (Object.hasOwn(OVERLAY, urlPath.slice(1))) return OVERLAY[urlPath.slice(1)];
   for (const [prefix, dir] of MOUNTS) {
     if (!urlPath.startsWith(prefix)) continue;
     const file = path.resolve(dir, urlPath.slice(prefix.length) || 'index.html');
@@ -214,6 +218,17 @@ const server = http.createServer((req, res) => {
     return;
   }
   const headers = { ...BASE_HEADERS, 'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream' };
+  // From source, the editor pages go out as tools/pack.mjs ships them (tools/editor-overlay.cjs; a packed site already
+  // holds the fixed page and its .br).
+  const page = !SITE && EDITOR_PAGE.test(urlPath) ? fixEditorPage(fs.readFileSync(file, 'utf8')) : null;
+  if (page !== null) {
+    const body = Buffer.from(page);
+    stats.requests++;
+    stats.bytes += body.length;
+    res.writeHead(200, { ...headers, 'Content-Length': body.length });
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
   // The CryptPad zip ships precompressed .br siblings (and our builds write them): use them when accepted.
   if (br && fs.existsSync(file + '.br')) {
     file += '.br';
